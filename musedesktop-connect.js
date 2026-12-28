@@ -13,6 +13,7 @@ function show(text, good = false) {
 }
 async function refreshStatus() {
   try {
+    await call("musedesktop.connect").catch(() => {});
     const result = await call("musedesktop.status");
     if (result.connected) {
       show("Connected to MuseDesktop. Your existing Muse sign-in in Chrome will be used.", true);
