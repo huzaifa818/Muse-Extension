@@ -70,6 +70,30 @@
     return [...found].map((el) => ({ el, text: textOf(el) })).filter((x) => x.text);
   }
 
+  async function attachScreenshot(value) {
+    if (typeof value !== "string" || !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(value))
+      throw new Error("The desktop screenshot format is not supported.");
+    const encoded = value.slice(value.indexOf(",") + 1);
+    const binary = atob(encoded);
+    if (binary.length > 12 * 1024 * 1024)
+      throw new Error("The screenshot is too large to send to Muse.");
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const mime = value.slice(5, value.indexOf(";"));
+    const file = new File([bytes], "musedesktop-screen." + (mime === "image/png" ? "png" : "jpg"), { type: mime });
+    const inputs = [...document.querySelectorAll('input[type="file"]')].filter((el) =>
+      /image/.test((el.accept || "").toLowerCase())
+    );
+    if (inputs.length !== 1)
+      throw new Error("Muse's image upload control could not be identified safely.");
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    inputs[0].files = transfer.files;
+    inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+    inputs[0].dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(700);
+  }
+
   function setText(el, value) {
     el.focus();
     if (el.isContentEditable) {
@@ -102,7 +126,7 @@
 
   function sendButton(el) {
     const form = el.closest("form");
-    const scope = form || el.parentElement?.parentElement || document;
+    const scope = form || document;
     const buttons = [...scope.querySelectorAll("button,[role=button]")].filter(visible);
     const ranked = buttons.map((button) => {
       const label = hint(button) + " " + (button.innerText || "").toLowerCase();
@@ -131,6 +155,7 @@
     if (!prompt || prompt.length > 30000) throw new Error("The desktop request is empty or too long.");
 
     const input = composer();
+    if (request.image) await attachScreenshot(request.image);
     const before = assistantMessages();
     const beforeNodes = new Set(before.map((x) => x.el));
     const beforeText = new Map(before.map((x) => [x.el, x.text]));
