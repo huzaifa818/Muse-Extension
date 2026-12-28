@@ -32,20 +32,6 @@ async function request(path, options = {}, token = null) {
   return body;
 }
 
-async function pair(code) {
-  const value = String(code || "").replace(/\s/g, "");
-  if (!/^\d{6}$/.test(value)) throw new Error("Enter the six-digit pairing code.");
-  const result = await request("/pair/confirm", { method: "POST", body: { code: value } });
-  if (typeof result.token !== "string" || result.token.length < 32)
-    throw new Error("MuseDesktop returned an invalid pairing token.");
-  await chrome.storage.local.set({
-    [TOKEN]: result.token, [CURSOR]: 0, [EPOCH]: null, [TAB]: null, [PENDING]: null
-  });
-  sessionGeneration++;
-  schedule(50);
-  return { connected: true };
-}
-
 async function autoConnect() {
   const state = await getState();
   if (state[TOKEN]) return { connected: true, paired: true };
@@ -218,10 +204,6 @@ async function status() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type === "musedesktop.pair") {
-    pair(message.code).then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
-    return true;
-  }
   if (message?.type === "musedesktop.disconnect") {
     disconnect().then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
     return true;
