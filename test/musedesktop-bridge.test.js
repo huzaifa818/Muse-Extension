@@ -65,29 +65,22 @@ function harness(fetchImpl = async () => new Response("{}", { status: 200 })) {
   return { data, calls, send };
 }
 
-test("pairing rejects malformed codes without contacting the desktop", async () => {
-  const h = harness();
-  const result = await h.send({ type: "musedesktop.pair", code: "12 34" });
-  assert.match(result.error, /six-digit/);
-  assert.equal(h.calls.length, 0);
-});
-
-test("pairing stores only a valid token and resets the queue cursor", async () => {
-  const h = harness(async () => Response.json({ token: "a".repeat(48) }));
-  const result = await h.send({ type: "musedesktop.pair", code: "123 456" });
-  assert.deepEqual(JSON.parse(JSON.stringify(result)), { connected: true });
-  assert.equal(h.data.get("musedesktop.token"), "a".repeat(48));
+test("automatic connection requests a local token and resets the queue cursor", async () => {
+  const h = harness(async () => Response.json({ ok: true, token: "a".repeat(64) }));
+  const result = await h.send({ type: "musedesktop.connect" });
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), { connected: true, paired: true });
+  assert.equal(h.data.get("musedesktop.token"), "a".repeat(64));
   assert.equal(h.data.get("musedesktop.cursor"), 0);
   assert.equal(h.data.get("musedesktop.epoch"), null);
-  assert.equal(h.calls[0].url, "http://127.0.0.1:8766/pair/confirm");
+  assert.equal(h.calls[0].url, "http://127.0.0.1:8766/pair/auto");
   assert.equal(h.calls[0].options.method, "POST");
   assert.equal(h.calls[0].options.credentials, undefined);
 });
 
-test("pairing rejects a malformed token from the desktop", async () => {
-  const h = harness(async () => Response.json({ token: "short" }));
-  const result = await h.send({ type: "musedesktop.pair", code: "123456" });
-  assert.match(result.error, /invalid pairing token/);
+test("automatic connection rejects a malformed token from the desktop", async () => {
+  const h = harness(async () => Response.json({ ok: true, token: "short" }));
+  const result = await h.send({ type: "musedesktop.connect" });
+  assert.match(result.error, /invalid automatic connection token/);
   assert.equal(h.data.has("musedesktop.token"), false);
 });
 
