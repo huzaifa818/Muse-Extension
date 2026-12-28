@@ -1,0 +1,242 @@
+const BASE = "http://127.0.0.1:8766";
+const TOKEN = "musedesktop.token";
+const CURSOR = "musedesktop.cursor";
+const EPOCH = "musedesktop.epoch";
+const TAB = "musedesktop.tab";
+const PENDING = "musedesktop.pending";
+const ALARM = "musedesktop.poll";
+const POLL_MS = 1200;
+let timer = null;
+let running = false;
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const getState = () => chrome.storage.local.get([TOKEN, CURSOR, EPOCH, TAB, PENDING]);
+const messageError = (error) => String(error?.message || error || "Connection failed").slice(0, 400);
+
+async function request(path, options = {}, token = null) {
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = "Bearer " + token;
+  if (options.body != null) headers["Content-Type"] = "application/json";
+  const response = await fetch(BASE + path, {
+    method: options.method || "GET",
+    headers,
+    body: options.body == null ? undefined : JSON.stringify(options.body),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(options.timeoutMs || 10000)
+  });
+  let body = {};
+  try { body = await response.json(); } catch {}
+  if (!response.ok) throw new Error(body.message || body.error || "MuseDesktop HTTP " + response.status);
+  return body;
+}
+
+async function pair(code) {
+  const value = String(code || "").replace(/\s/g, "");
+  if (!/^\d{6}$/.test(value)) throw new Error("Enter the six-digit pairing code.");
+  const result = await request("/pair/confirm", { method: "POST", body: { code: value } });
+  if (typeof result.token !== "string" || result.token.length < 32)
+    throw new Error("MuseDesktop returned an invalid pairing token.");
+  await chrome.storage.local.set({
+    [TOKEN]: result.token, [CURSOR]: 0, [EPOCH]: null, [TAB]: null, [PENDING]: null
+  });
+  schedule(50);
+  return { connected: true };
+}
+
+async function disconnect() {
+  const state = await getState();
+  if (state[TOKEN]) {
+    try { await request("/muse/disconnect", { method: "POST", body: {} }, state[TOKEN]); } catch {}
+  }
+  await chrome.storage.local.remove([TOKEN, CURSOR, EPOCH, TAB, PENDING]);
+  return { connected: false };
+}
+
+async function museTab() {
+  const state = await getState();
+  if (Number.isInteger(state[TAB])) {
+    try {
+      const tab = await chrome.tabs.get(state[TAB]);
+      if (tab?.url && /^https:\/\/(muse\.ai|production\.museai\.com)\//.test(tab.url)) {
+        await chrome.tabs.update(tab.id, { muted: true });
+        return tab;
+      }
+    } catch {}
+  }
+  // A dedicated background tab uses the browser's existing Muse session without
+  // disturbing a chat the user already has open.
+  const tab = await chrome.tabs.create({ url: "https://muse.ai/", active: false });
+  if (!Number.isInteger(tab.id)) throw new Error("Could not open the Muse tab.");
+  await chrome.tabs.update(tab.id, { muted: true });
+  await chrome.storage.local.set({ [TAB]: tab.id });
+  return tab;
+}
+
+async function pageMessage(tabId, type, data = {}) {
+  let lastError;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [0] },
+        files: ["musedesktop-page.js"]
+      });
+      const reply = await chrome.tabs.sendMessage(tabId, { type, ...data });
+      if (!reply?.ok) throw new Error(reply?.error || "Muse page did not respond.");
+      return reply;
+    } catch (error) {
+      lastError = error;
+      const text = messageError(error);
+      if (/signed out|sign in|log in|multiple|could not be identified/i.test(text)) {
+        await chrome.tabs.update(tabId, { active: true });
+        throw error;
+      }
+      await pause(500);
+    }
+  }
+  const finalMessage = messageError(lastError);
+  if (/chat input|composer|signed out|sign in|log in/i.test(finalMessage)) {
+    await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+  }
+  throw new Error("Muse page did not become ready: " + finalMessage);
+}
+
+async function deliver(job, token) {
+  if (!job || !Number.isSafeInteger(job.id) || job.id < 1 || job.kind !== "chat")
+    throw new Error("Unsupported or invalid MuseDesktop task.");
+  const tab = await museTab();
+  const reply = await pageMessage(tab.id, "musedesktop.run", {
+    request: { id: job.id, text: String(job.text || ""), image: typeof job.image === "string" ? job.image : null }
+  });
+  return String(reply.text || "");
+}
+
+async function postReply(jobId, text, token) {
+  const result = await request("/muse/reply", {
+    method: "POST", body: { id: jobId, text: String(text || "") }
+  }, token);
+  if (result.ok !== true) throw new Error("MuseDesktop request is no longer waiting for a reply.");
+}
+
+function schedule(delay = POLL_MS) {
+  if (timer != null) clearTimeout(timer);
+  timer = setTimeout(() => { timer = null; void poll(); }, delay);
+}
+
+async function poll() {
+  if (running) return;
+  running = true;
+  try {
+    const state = await getState();
+    const token = state[TOKEN];
+    if (!token) return;
+    const cursor = Number.isSafeInteger(state[CURSOR]) ? state[CURSOR] : 0;
+    const queue = await request("/muse/queue?since=" + cursor, {}, token);
+    if (typeof queue.queueEpoch !== "string") throw new Error("Invalid desktop queue response.");
+
+    let nextCursor = cursor;
+    if (state[EPOCH] && state[EPOCH] !== queue.queueEpoch) {
+      const pending = state[PENDING];
+      if (pending?.id) await postReply(pending.id,
+        "MuseDesktop restarted before this request completed. It was not sent again to avoid duplicate actions. Please ask once more.", token).catch(() => {});
+      nextCursor = Math.max(0, Number(queue.oldestId || 1) - 1);
+      await chrome.storage.local.set({ [CURSOR]: nextCursor, [PENDING]: null, [EPOCH]: queue.queueEpoch });
+    } else if (!state[EPOCH]) {
+      await chrome.storage.local.set({ [EPOCH]: queue.queueEpoch });
+    }
+
+    if (queue.truncated === true) nextCursor = Math.max(nextCursor, Number(queue.oldestId || 1) - 1);
+
+    const pending = (await getState())[PENDING];
+    if (pending?.id && pending.queueEpoch === queue.queueEpoch) {
+      await postReply(pending.id,
+        "The browser connection restarted while this request was in progress. It was not resubmitted, to avoid duplicate actions. Please ask again.", token).catch(() => {});
+      nextCursor = Math.max(nextCursor, pending.id);
+      await chrome.storage.local.set({ [CURSOR]: nextCursor, [PENDING]: null });
+    }
+
+    const jobs = Array.isArray(queue.messages) ? queue.messages : [];
+    for (const job of jobs) {
+      if (job.id <= nextCursor) continue;
+      await chrome.storage.local.set({ [PENDING]: { id: job.id, queueEpoch: queue.queueEpoch } });
+      let text;
+      try { text = await deliver(job, token); }
+      catch (error) { text = "Muse extension: " + messageError(error); }
+      await postReply(job.id, text, token);
+      nextCursor = job.id;
+      await chrome.storage.local.set({ [CURSOR]: nextCursor, [PENDING]: null });
+    }
+  } catch (error) {
+    // The worker wakes on alarms and retries. Do not delete a valid pairing
+    // token for transient network or Muse page failures.
+    console.warn("MuseDesktop:", messageError(error));
+  } finally {
+    running = false;
+    schedule();
+  }
+}
+
+async function status() {
+  const state = await getState();
+  if (!state[TOKEN]) return { connected: false, paired: false };
+  try {
+    const result = await request("/muse/status", {}, state[TOKEN]);
+    return { connected: result.connectionState === "connected", paired: true };
+  } catch (error) {
+    return { connected: false, paired: true, error: messageError(error) };
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "musedesktop.pair") {
+    pair(message.code).then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
+    return true;
+  }
+  if (message?.type === "musedesktop.disconnect") {
+    disconnect().then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
+    return true;
+  }
+  if (message?.type === "musedesktop.status") {
+    status().then(sendResponse, (e) => sendResponse({ connected: false, error: messageError(e) }));
+    return true;
+  }
+  return false;
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "musedesktop-page") return;
+  port.onMessage.addListener(() => schedule(50));
+});
+
+chrome.contextMenus.onClicked.addListener((info) => {
+  if (info.menuItemId === "musedesktop-connect")
+    chrome.runtime.openOptionsPage();
+});
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create(
+    {
+      id: "musedesktop-connect",
+      title: "Connect MuseDesktop",
+      contexts: ["action"]
+    },
+    () => void chrome.runtime.lastError
+  );
+  chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
+  schedule(500);
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
+  schedule(500);
+});
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === ALARM) schedule(100);
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[TOKEN]) schedule(100);
+});
+void getState().then((state) => {
+  if (state[TOKEN]) {
+    chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
+    schedule(500);
+  }
+});
