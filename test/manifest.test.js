@@ -39,8 +39,17 @@ test("MuseDesktop bridge is loopback-only and refuses redirects", () => {
   assert.match(bridge, /muse\/disconnect/);
 });
 
-test("connection page refreshes pairing state and limits codes to digits", () => {
+test("connection page shows automatic connection state without pairing controls", () => {
   const page = fs.readFileSync(new URL("../musedesktop-connect.js", import.meta.url), "utf8");
   assert.match(page, /void refreshStatus\(\)/);
-  assert.match(page, /replace\(\/\\D\/g, ""\)/);
+  assert.doesNotMatch(page, /six-digit|pairing code|id="code"/i);
+});
+
+test("MuseDesktop auto-connect endpoint uses the installed extension origin", () => {
+  const bridge = fs.readFileSync(new URL("../musedesktop-bridge.js", import.meta.url), "utf8");
+  const page = fs.readFileSync(new URL("../musedesktop-connect.html", import.meta.url), "utf8");
+  assert.match(bridge, /\/pair\/auto/);
+  assert.match(bridge, /sessionGeneration\+\+/);
+  assert.doesNotMatch(bridge, /\/pair\/confirm/);
+  assert.doesNotMatch(page, /six-digit|pairing code|id="code"/i);
 });

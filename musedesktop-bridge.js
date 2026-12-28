@@ -4,6 +4,7 @@ const CURSOR = "musedesktop.cursor";
 const EPOCH = "musedesktop.epoch";
 const TAB = "musedesktop.tab";
 const PENDING = "musedesktop.pending";
+const DISABLED = "musedesktop.disabled";
 const ALARM = "musedesktop.poll";
 const POLL_MS = 1200;
 let timer = null;
@@ -11,7 +12,7 @@ let running = false;
 let sessionGeneration = 0;
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const getState = () => chrome.storage.local.get([TOKEN, CURSOR, EPOCH, TAB, PENDING]);
+const getState = () => chrome.storage.local.get([TOKEN, CURSOR, EPOCH, TAB, PENDING, DISABLED]);
 const messageError = (error) => String(error?.message || error || "Connection failed").slice(0, 400);
 
 async function request(path, options = {}, token = null) {
@@ -32,18 +33,20 @@ async function request(path, options = {}, token = null) {
   return body;
 }
 
-async function pair(code) {
-  const value = String(code || "").replace(/\s/g, "");
-  if (!/^\d{6}$/.test(value)) throw new Error("Enter the six-digit pairing code.");
-  const result = await request("/pair/confirm", { method: "POST", body: { code: value } });
-  if (typeof result.token !== "string" || result.token.length < 32)
-    throw new Error("MuseDesktop returned an invalid pairing token.");
+async function autoConnect(force = false) {
+  const state = await getState();
+  if (state[TOKEN]) return { connected: true, paired: true };
+  if (state[DISABLED] && !force) return { connected: false, paired: false, disabled: true };
+  if (force) await chrome.storage.local.remove([DISABLED]);
+  const result = await request("/pair/auto", { method: "POST", body: {} });
+  if (result.ok !== true || typeof result.token !== "string" || result.token.length !== 64)
+    throw new Error("MuseDesktop returned an invalid automatic connection token.");
   await chrome.storage.local.set({
     [TOKEN]: result.token, [CURSOR]: 0, [EPOCH]: null, [TAB]: null, [PENDING]: null
   });
   sessionGeneration++;
   schedule(50);
-  return { connected: true };
+  return { connected: true, paired: true };
 }
 
 async function disconnect() {
@@ -55,6 +58,7 @@ async function disconnect() {
     try { await request("/muse/disconnect", { method: "POST", body: {} }, state[TOKEN]); } catch {}
   }
   await chrome.storage.local.remove([TOKEN, CURSOR, EPOCH, TAB, PENDING]);
+  await chrome.storage.local.set({ [DISABLED]: true });
   return { connected: false };
 }
 
@@ -136,7 +140,11 @@ async function poll() {
     const state = await getState();
     if (generation !== sessionGeneration) return;
     const token = state[TOKEN];
-    if (!token) return;
+    if (!token) {
+      try { await autoConnect(); }
+      catch (error) { console.debug("MuseDesktop is not available yet:", messageError(error)); }
+      return;
+    }
     const cursor = Number.isSafeInteger(state[CURSOR]) ? state[CURSOR] : 0;
     const queue = await request("/muse/queue?since=" + cursor, {}, token);
     if (generation !== sessionGeneration) return;
@@ -177,8 +185,10 @@ async function poll() {
       await chrome.storage.local.set({ [CURSOR]: nextCursor, [PENDING]: null });
     }
   } catch (error) {
-    // The worker wakes on alarms and retries. Do not delete a valid pairing
-    // token for transient network or Muse page failures.
+    // A stale local token is replaced by the extension-origin handshake.
+    if (/auth_required/.test(messageError(error))) {
+      await chrome.storage.local.remove([TOKEN, CURSOR, EPOCH, TAB, PENDING]);
+    }
     console.warn("MuseDesktop:", messageError(error));
   } finally {
     running = false;
@@ -198,8 +208,8 @@ async function status() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type === "musedesktop.pair") {
-    pair(message.code).then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
+  if (message?.type === "musedesktop.connect") {
+    autoConnect(true).then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
     return true;
   }
   if (message?.type === "musedesktop.disconnect") {
@@ -244,9 +254,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes[TOKEN]) schedule(100);
 });
-void getState().then((state) => {
-  if (state[TOKEN]) {
-    chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
-    schedule(500);
-  }
+void getState().then(() => {
+  chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
+  schedule(500);
 });
