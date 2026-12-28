@@ -67,6 +67,6 @@
     "default_path": "panel/index.html"
   },
   "update_url": "https://clients2.google.com/service/update2/crx",
-  "version": "2.1.114",
+  "version": "2.1.115",
   "options_page": "musedesktop-connect.html"
 }
