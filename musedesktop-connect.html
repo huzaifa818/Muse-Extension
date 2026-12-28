@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MuseDesktop connection</title>
+  <link rel="stylesheet" href="musedesktop-connect.css">
+  <script type="module" src="musedesktop-connect.js"></script>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">MUSE DESKTOP</p>
+    <h1>Connect your desktop</h1>
+    <p class="sub">Use this already-installed Muse extension. Your Muse account remains signed in inside Chrome.</p>
+    <form id="pair-form">
+      <label for="code">Six-digit code from MuseDesktop</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required>
+      <button id="pair" type="submit">Connect MuseDesktop</button>
+    </form>
+    <p id="status" role="status" aria-live="polite">Open MuseDesktop and generate a pairing code first.</p>
+    <div class="actions">
+      <button id="check" class="secondary" type="button">Check connection</button>
+      <button id="disconnect" class="secondary" type="button">Disconnect</button>
+    </div>
+    <p class="foot">Only a local pairing token is stored. Muse cookies, passwords and account tokens are never copied.</p>
+  </main>
+</body>
+</html>
