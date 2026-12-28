@@ -58,8 +58,10 @@ async function museTab() {
   if (Number.isInteger(state[TAB])) {
     try {
       const tab = await chrome.tabs.get(state[TAB]);
-      if (tab?.url && /^https:\/\/(muse\.ai|production\.museai\.com)\//.test(tab.url))
+      if (tab?.url && /^https:\/\/(muse\.ai|production\.museai\.com)\//.test(tab.url)) {
+        await chrome.tabs.update(tab.id, { muted: true });
         return tab;
+      }
     } catch {}
   }
   // A dedicated background tab uses the browser's existing Muse session without
@@ -100,7 +102,7 @@ async function deliver(job, token) {
     throw new Error("Unsupported or invalid MuseDesktop task.");
   const tab = await museTab();
   const reply = await pageMessage(tab.id, "musedesktop.run", {
-    request: { id: job.id, text: String(job.text || "") }
+    request: { id: job.id, text: String(job.text || ""), image: typeof job.image === "string" ? job.image : null }
   });
   return String(reply.text || "");
 }
