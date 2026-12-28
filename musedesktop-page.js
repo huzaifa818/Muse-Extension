@@ -1,6 +1,36 @@
 (() => {
   if (window !== window.top || !/^https:\/\/(muse\.ai|production\.museai\.com)$/.test(location.origin)) return;
-  if (window.__musedesktopPageBridge) return;
+
+  function connectHeartbeat() {
+    if (window.__musedesktopPagePort) return;
+    let port;
+    try {
+      port = chrome.runtime.connect({ name: "musedesktop-page" });
+    } catch {
+      return;
+    }
+    window.__musedesktopPagePort = port;
+    const heartbeat = setInterval(() => {
+      try { port.postMessage({ type: "heartbeat" }); }
+      catch { clearInterval(heartbeat); }
+    }, 20000);
+    port.onDisconnect.addListener(() => {
+      clearInterval(heartbeat);
+      if (window.__musedesktopPagePort === port)
+        window.__musedesktopPagePort = null;
+    });
+    addEventListener("pagehide", () => {
+      clearInterval(heartbeat);
+      try { port.disconnect(); } catch {}
+      if (window.__musedesktopPagePort === port)
+        window.__musedesktopPagePort = null;
+    }, { once: true });
+  }
+
+  if (window.__musedesktopPageBridge) {
+    connectHeartbeat();
+    return;
+  }
   window.__musedesktopPageBridge = true;
 
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -221,14 +251,7 @@
     return true;
   });
 
-  // A small heartbeat helps the MV3 worker stay available while the dedicated
-  // Muse tab is open. Alarms remain the recovery path after worker suspension.
-  const port = chrome.runtime.connect({ name: "musedesktop-page" });
-  const heartbeat = setInterval(() => {
-    try { port.postMessage({ type: "heartbeat" }); } catch { clearInterval(heartbeat); }
-  }, 20000);
-  addEventListener("pagehide", () => {
-    clearInterval(heartbeat);
-    try { port.disconnect(); } catch {}
-  }, { once: true });
+  // Keep the MV3 worker available while this dedicated Muse tab is open.
+  // The alarm remains the recovery path if Chrome suspends the worker.
+  connectHeartbeat();
 })();
