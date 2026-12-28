@@ -204,6 +204,10 @@ async function status() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "musedesktop.connect") {
+    autoConnect().then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
+    return true;
+  }
   if (message?.type === "musedesktop.disconnect") {
     disconnect().then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
     return true;
