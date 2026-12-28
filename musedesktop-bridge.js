@@ -87,14 +87,18 @@ async function pageMessage(tabId, type, data = {}) {
     } catch (error) {
       lastError = error;
       const text = messageError(error);
-      if (/signed out|sign in|log in|chat input|multiple|could not be identified/i.test(text)) {
+      if (/signed out|sign in|log in|multiple|could not be identified/i.test(text)) {
         await chrome.tabs.update(tabId, { active: true });
         throw error;
       }
       await pause(500);
     }
   }
-  throw new Error("Muse page did not become ready: " + messageError(lastError));
+  const finalMessage = messageError(lastError);
+  if (/chat input|composer|signed out|sign in|log in/i.test(finalMessage)) {
+    await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+  }
+  throw new Error("Muse page did not become ready: " + finalMessage);
 }
 
 async function deliver(job, token) {
