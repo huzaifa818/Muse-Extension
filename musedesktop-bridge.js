@@ -4,6 +4,7 @@ const CURSOR = "musedesktop.cursor";
 const EPOCH = "musedesktop.epoch";
 const TAB = "musedesktop.tab";
 const PENDING = "musedesktop.pending";
+const DISABLED = "musedesktop.disabled";
 const ALARM = "musedesktop.poll";
 const POLL_MS = 1200;
 let timer = null;
@@ -11,7 +12,7 @@ let running = false;
 let sessionGeneration = 0;
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const getState = () => chrome.storage.local.get([TOKEN, CURSOR, EPOCH, TAB, PENDING]);
+const getState = () => chrome.storage.local.get([TOKEN, CURSOR, EPOCH, TAB, PENDING, DISABLED]);
 const messageError = (error) => String(error?.message || error || "Connection failed").slice(0, 400);
 
 async function request(path, options = {}, token = null) {
@@ -32,9 +33,11 @@ async function request(path, options = {}, token = null) {
   return body;
 }
 
-async function autoConnect() {
+async function autoConnect(force = false) {
   const state = await getState();
   if (state[TOKEN]) return { connected: true, paired: true };
+  if (state[DISABLED] && !force) return { connected: false, paired: false, disabled: true };
+  if (force) await chrome.storage.local.remove([DISABLED]);
   const result = await request("/pair/auto", { method: "POST", body: {} });
   if (result.ok !== true || typeof result.token !== "string" || result.token.length !== 64)
     throw new Error("MuseDesktop returned an invalid automatic connection token.");
@@ -55,6 +58,7 @@ async function disconnect() {
     try { await request("/muse/disconnect", { method: "POST", body: {} }, state[TOKEN]); } catch {}
   }
   await chrome.storage.local.remove([TOKEN, CURSOR, EPOCH, TAB, PENDING]);
+  await chrome.storage.local.set({ [DISABLED]: true });
   return { connected: false };
 }
 
@@ -205,7 +209,7 @@ async function status() {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "musedesktop.connect") {
-    autoConnect().then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
+    autoConnect(true).then(sendResponse, (e) => sendResponse({ error: messageError(e) }));
     return true;
   }
   if (message?.type === "musedesktop.disconnect") {
