@@ -208,7 +208,19 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener(() => schedule(50));
 });
 
+chrome.contextMenus.onClicked.addListener((info) => {
+  if (info.menuItemId === "musedesktop-connect")
+    chrome.runtime.openOptionsPage();
+});
 chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create(
+    {
+      id: "musedesktop-connect",
+      title: "Connect MuseDesktop",
+      contexts: ["action"]
+    },
+    () => void chrome.runtime.lastError
+  );
   chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
   schedule(500);
 });
