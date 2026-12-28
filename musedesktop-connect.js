@@ -14,6 +14,25 @@ function show(text, good = false) {
   status.textContent = text;
   status.dataset.state = good ? "ok" : "info";
 }
+
+async function refreshStatus() {
+  try {
+    const result = await call("musedesktop.status");
+    if (result.connected) {
+      show("Connected to MuseDesktop. The existing Muse sign-in will be used.", true);
+    } else if (result.paired) {
+      show("Paired, but MuseDesktop is not currently reachable. Open MuseDesktop and check its local bridge.");
+    } else {
+      show("Not paired. Generate a six-digit code in MuseDesktop.");
+    }
+  } catch (error) {
+    show("Could not check the local connection: " + error.message);
+  }
+}
+
+code.addEventListener("input", () => {
+  code.value = code.value.replace(/\D/g, "").slice(0, 6);
+});
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   pairButton.disabled = true;
@@ -52,3 +71,5 @@ disconnectButton.addEventListener("click", async () => {
     disconnectButton.disabled = false;
   }
 });
+
+void refreshStatus();

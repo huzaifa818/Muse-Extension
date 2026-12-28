@@ -8,6 +8,7 @@ const ALARM = "musedesktop.poll";
 const POLL_MS = 1200;
 let timer = null;
 let running = false;
+let sessionGeneration = 0;
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const getState = () => chrome.storage.local.get([TOKEN, CURSOR, EPOCH, TAB, PENDING]);
@@ -40,11 +41,15 @@ async function pair(code) {
   await chrome.storage.local.set({
     [TOKEN]: result.token, [CURSOR]: 0, [EPOCH]: null, [TAB]: null, [PENDING]: null
   });
+  sessionGeneration++;
   schedule(50);
   return { connected: true };
 }
 
 async function disconnect() {
+  // Invalidate any in-flight poll before revoking the token. This prevents a
+  // queued second task from being delivered after the user disconnects.
+  sessionGeneration++;
   const state = await getState();
   if (state[TOKEN]) {
     try { await request("/muse/disconnect", { method: "POST", body: {} }, state[TOKEN]); } catch {}
@@ -126,12 +131,15 @@ function schedule(delay = POLL_MS) {
 async function poll() {
   if (running) return;
   running = true;
+  const generation = sessionGeneration;
   try {
     const state = await getState();
+    if (generation !== sessionGeneration) return;
     const token = state[TOKEN];
     if (!token) return;
     const cursor = Number.isSafeInteger(state[CURSOR]) ? state[CURSOR] : 0;
     const queue = await request("/muse/queue?since=" + cursor, {}, token);
+    if (generation !== sessionGeneration) return;
     if (typeof queue.queueEpoch !== "string") throw new Error("Invalid desktop queue response.");
 
     let nextCursor = cursor;
@@ -157,11 +165,13 @@ async function poll() {
 
     const jobs = Array.isArray(queue.messages) ? queue.messages : [];
     for (const job of jobs) {
+      if (generation !== sessionGeneration) return;
       if (job.id <= nextCursor) continue;
       await chrome.storage.local.set({ [PENDING]: { id: job.id, queueEpoch: queue.queueEpoch } });
       let text;
       try { text = await deliver(job, token); }
       catch (error) { text = "Muse extension: " + messageError(error); }
+      if (generation !== sessionGeneration) return;
       await postReply(job.id, text, token);
       nextCursor = job.id;
       await chrome.storage.local.set({ [CURSOR]: nextCursor, [PENDING]: null });
