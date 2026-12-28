@@ -106,6 +106,7 @@ test("disconnect revokes the desktop token and clears all local queue state", as
     "musedesktop.tab",
     "musedesktop.pending"
   ]) assert.equal(h.data.has(key), false, key);
+  assert.equal(h.data.get("musedesktop.disabled"), true);
 });
 
 test("status never reports connected when the desktop rejects the saved token", async () => {
