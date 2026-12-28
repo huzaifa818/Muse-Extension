@@ -31,7 +31,7 @@ async function refreshStatus() {
 }
 
 code.addEventListener("input", () => {
-  code.value = code.value.replace(/\\D/g, "").slice(0, 6);
+  code.value = code.value.replace(/\D/g, "").slice(0, 6);
 });
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
