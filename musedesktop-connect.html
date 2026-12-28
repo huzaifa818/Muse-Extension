@@ -11,18 +11,13 @@
   <main>
     <p class="eyebrow">MUSE DESKTOP</p>
     <h1>Connect your desktop</h1>
-    <p class="sub">Use this already-installed Muse extension. Your Muse account remains signed in inside Chrome.</p>
-    <form id="pair-form">
-      <label for="code">Six-digit code from MuseDesktop</label>
-      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required>
-      <button id="pair" type="submit">Connect MuseDesktop</button>
-    </form>
-    <p id="status" role="status" aria-live="polite">Open MuseDesktop and generate a pairing code first.</p>
+    <p class="sub">The official Muse extension connects automatically when MuseDesktop is running. Your Muse account stays signed in inside Chrome.</p>
+    <p id="status" role="status" aria-live="polite">Checking MuseDesktop connection…</p>
     <div class="actions">
       <button id="check" class="secondary" type="button">Check connection</button>
       <button id="disconnect" class="secondary" type="button">Disconnect</button>
     </div>
-    <p class="foot">Only a local pairing token is stored. Muse cookies, passwords and account tokens are never copied.</p>
+    <p class="foot">Only a local, random connection token is stored by this extension. Muse cookies, passwords and account tokens are never copied.</p>
   </main>
 </body>
 </html>
