@@ -38,3 +38,9 @@ test("MuseDesktop bridge is loopback-only and refuses redirects", () => {
   assert.match(bridge, /AbortSignal\.timeout/);
   assert.match(bridge, /muse\/disconnect/);
 });
+
+test("connection page refreshes pairing state and limits codes to digits", () => {
+  const page = fs.readFileSync(new URL("../musedesktop-connect.js", import.meta.url), "utf8");
+  assert.match(page, /void refreshStatus\(\)/);
+  assert.match(page, /replace\(\/\\D\/g, ""\)/);
+});
