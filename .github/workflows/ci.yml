@@ -1,0 +1,45 @@
+name: Muse extension checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in background.js overlay.js service-worker.js musedesktop-bridge.js musedesktop-page.js musedesktop-connect.js; do
+            node --input-type=module --check < "$file"
+          done
+      - name: Validate manifest and local files
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+          const required = [
+            manifest.background.service_worker,
+            manifest.options_page,
+            "musedesktop-bridge.js",
+            "musedesktop-page.js",
+            "musedesktop-connect.js",
+            "musedesktop-connect.css"
+          ];
+          for (const file of required) {
+            if (!fs.existsSync(file)) throw new Error("Missing extension file: " + file);
+          }
+          if (manifest.manifest_version !== 3) throw new Error("Expected Manifest V3");
+          if (manifest.background.service_worker !== "service-worker.js")
+            throw new Error("Muse's original worker must be loaded through the shared module entry point");
+          console.log("Manifest and required extension files are valid.");
+          NODE
